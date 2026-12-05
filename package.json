@@ -1,0 +1,13 @@
+{
+  "name": "modelselector",
+  "version": "0.1.0",
+  "description": "Route Claude Code requests between Claude and your local models, automatically or on demand.",
+  "type": "module",
+  "bin": { "msel": "bin/msel.js" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}
