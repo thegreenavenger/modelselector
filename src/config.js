@@ -11,4 +11,7 @@ export const config = {
   localHealthPath: env.MS_LOCAL_HEALTH_PATH ?? '/',
   // Claude Code asks for up to 128k output tokens; local models can't.
   localMaxTokens: Number(env.MS_LOCAL_MAX_TOKENS ?? 8192),
+  // The local model's context window (match OLLAMA_CONTEXT_LENGTH). Passed to
+  // Claude Code by `msel claude` so it compacts before overflowing.
+  localContextTokens: Number(env.MS_LOCAL_CONTEXT ?? 65536),
 };

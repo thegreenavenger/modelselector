@@ -12,6 +12,7 @@ import { Readable } from 'node:stream';
 import { config } from './config.js';
 import { decide, shouldFallBackToLocal } from './router.js';
 import { forLocal, forCloud } from './sanitize.js';
+import { repairToolCalls, toSSE } from './repair.js';
 
 const state = {
   mode: config.mode,
@@ -50,18 +51,33 @@ function callCloud(req, path, rawBody) {
   });
 }
 
-function callLocal(body) {
-  // Deliberately a fresh header set: the user's Anthropic token never leaves
-  // for the local server.
-  return fetch(new URL('/v1/messages', config.localUrl), {
+// Local responses are fetched whole (not streamed) so tool calls the model
+// wrote as text can be repaired before Claude Code sees them; then they're
+// re-emitted in whichever format the client asked for.
+async function respondLocal(body, res) {
+  const upstream = await fetch(new URL('/v1/messages', config.localUrl), {
     method: 'POST',
+    // Deliberately a fresh header set: the user's Anthropic token never
+    // leaves for the local server.
     headers: {
       'content-type': 'application/json',
       'anthropic-version': '2023-06-01',
       'x-api-key': config.localApiKey,
     },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, stream: false }),
   });
+  if (!upstream.ok) return pipe(upstream, res);
+
+  const before = await upstream.json();
+  const message = repairToolCalls(before, body.tools);
+  if (message !== before) log('         repaired a tool call the local model wrote as text');
+
+  if (body.stream) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+    res.end(toSSE(message));
+  } else {
+    json(res, 200, message);
+  }
 }
 
 async function pipe(upstream, res) {
@@ -96,7 +112,7 @@ async function handleMessages(req, res, path, raw) {
   if (d.target === 'local') {
     state.stats.local++;
     log(`→ local  ${d.model.padEnd(28)} ${d.reason}`);
-    return pipe(await callLocal(forLocal(body, d.model, config.localMaxTokens)), res);
+    return respondLocal(forLocal(body, d.model, config.localMaxTokens), res);
   }
 
   const rewritten = forCloud(body);
@@ -106,7 +122,7 @@ async function handleMessages(req, res, path, raw) {
     await upstream.body?.cancel();
     state.stats.fallback++;
     log(`→ local  ${config.localModel.padEnd(28)} fallback: cloud returned ${upstream.status}`);
-    return pipe(await callLocal(forLocal(body, config.localModel, config.localMaxTokens)), res);
+    return respondLocal(forLocal(body, config.localModel, config.localMaxTokens), res);
   }
 
   state.stats.cloud++;
